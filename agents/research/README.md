@@ -149,10 +149,3 @@ uv run --no-project --with-editable agents/common --with-editable agents/researc
 
 Tests are offline: a fake chat model, an embedding endpoint mocked with respx, a generated PDF, and
 a contract test that runs the server with uvicorn and replays the plugin's SSE flow.
-
-## Changes proposed to afoa_common
-
-`LLMClient.embed` cannot send extra request fields, and there is no public method for non-chat,
-non-embedding endpoints. `models.py` therefore calls `LLMClient._post` for embeddings with
-`input_type` and for reranking. An `extra` argument on `embed` and a public `post_json` would remove
-that.

@@ -44,24 +44,8 @@ class Embedder:
             return await self._embed_unbounded(texts, kind)
 
     async def _embed_unbounded(self, texts: list[str], kind: str) -> list[list[float]]:
-        if not self.input_type:
-            vectors = await self.client.embed(texts, batch_size=self.batch_size)
-        else:
-            vectors = []
-            for start in range(0, len(texts), self.batch_size):
-                batch = texts[start : start + self.batch_size]
-                # LLMClient.embed has no hook for extra request fields yet; see README "Changes proposed".
-                data = await self.client._post(  # noqa: SLF001
-                    "/embeddings", {"model": self.client.model, "input": batch, "input_type": kind}
-                )
-                try:
-                    items = sorted(data["data"], key=lambda item: item["index"])
-                    got = [item["embedding"] for item in items]
-                except (KeyError, TypeError) as exc:
-                    raise LLMError("embedding response has no data[].embedding") from exc
-                if len(got) != len(batch):
-                    raise LLMError(f"embedding endpoint returned {len(got)} vectors for {len(batch)} inputs")
-                vectors.extend(got)
+        extra = {"input_type": kind} if self.input_type else None
+        vectors = await self.client.embed(texts, batch_size=self.batch_size, extra=extra)
         if self.dimension:
             for vec in vectors:
                 if len(vec) != self.dimension:
@@ -99,11 +83,11 @@ class Reranker:
                 "passages": [{"text": p} for p in passages],
                 "truncate": "END",
             }
-            data = await self.client._post("/ranking", payload)  # noqa: SLF001
+            data = await self.client.post_json("/ranking", payload)
             items, key = data.get("rankings"), "logit"
         else:
             payload = {"model": self.client.model, "query": query, "documents": passages, "top_n": len(passages)}
-            data = await self.client._post("/rerank", payload)  # noqa: SLF001
+            data = await self.client.post_json("/rerank", payload)
             items, key = data.get("results"), "relevance_score"
         if not isinstance(items, list):
             raise LLMError("rerank response has no rankings/results list")
