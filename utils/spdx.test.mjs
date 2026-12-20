@@ -15,7 +15,7 @@ const copyright = "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION
 const license = "SPDX-License-Identifier: Apache-2.0";
 // Files written for the open agents in this fork are not NVIDIA's, so they carry the contributors' notice instead.
 const contributorCopyright = "SPDX-FileCopyrightText: Copyright (c) 2026 AFOA open-agents contributors";
-const contributorPaths = ["agents/"];
+const contributorPaths = ["agents/", "helm/mosaic-stack/tests/open-"];
 const trackedFiles = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean);
 
 test("tracked source files carry the approved SPDX header", () => {
