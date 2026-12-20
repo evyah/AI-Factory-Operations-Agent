@@ -594,6 +594,72 @@ externalServices:
 # Each is off by default; see docs/open-agents/. Each agent owns only its own block below.
 openAgents:
   research:
+    # Open research agent serving the iraop contract (docs/open-agents/research.md). Requires
+    # modules.research.enabled=true and researchAgent.enabled=false.
     enabled: false
+    image:
+      repository: ghcr.io/evyah/afoa-research
+      tag: "0.1.0"
+      digest: ""
+      pullPolicy: IfNotPresent
+    # Generate the shared token Secret (researchAgent.iraop.secretName, key IRAOP_API_KEY) that the
+    # plugin, the UI and this agent read. Set false when that Secret already exists.
+    createSecret: true
+    chat:
+      # Empty: the chart's OpenAI-compatible LLM endpoint and served model.
+      baseUrl: ""
+      model: ""
+      # Concurrent calls this agent makes to the shared chat endpoint.
+      maxConcurrency: 2
+      apiKeySecret:
+        name: ""
+        key: ""
+    embeddings:
+      # Site-run OpenAI-compatible embedding endpoint. Empty: keyword (BM25) retrieval only.
+      baseUrl: ""
+      # Empty: researchAgent.iraop.config.NVIDIA_EMBEDDING_MODEL and EMBEDDING_DIMENSION.
+      model: ""
+      dimension: ""
+      # Send input_type query/passage, as asymmetric retrieval models such as NVIDIA's expect.
+      inputType: true
+      apiKeySecret:
+        name: ""
+        key: ""
+    reranker:
+      # Optional cross-encoder: nim (/ranking) or cohere (/rerank) request style.
+      baseUrl: ""
+      model: ""
+      style: nim
+      apiKeySecret:
+        name: ""
+        key: ""
+    # Secret holding an internal CA bundle for the endpoints above.
+    caSecret:
+      name: ""
+      key: ca.crt
+    # Empty: researchAgent.iraop.config.DEFAULT_DEPTH. The plugin always sends a depth.
+    defaultDepth: ""
+    # Seconds between corpus rescans that pick up new or changed files; 0 disables.
+    rescanIntervalSeconds: 300
+    corpus:
+      # Empty: researchAgent.iraop.corpus.hostPath, the directory the UI also mounts.
+      hostPath: ""
+      # Use a PersistentVolumeClaim instead of a hostPath.
+      existingClaim: ""
+    persistence:
+      # Keeps the index across restarts; with false, the corpus is indexed again at startup.
+      enabled: true
+      size: 10Gi
+      storageClass: ""
+      existingClaim: ""
+    nodeSelector: {}
+    extraEnv: []
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "2"
+        memory: 4Gi
   hardware:
     enabled: false

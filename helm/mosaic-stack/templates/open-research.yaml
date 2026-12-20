@@ -1,0 +1,289 @@
+{{/*
+SPDX-FileCopyrightText: Copyright (c) 2026 AFOA open-agents contributors
+SPDX-License-Identifier: Apache-2.0
+
+Open research agent: serves the iraop contract (Service iraop, MCP over SSE at /mcp/sse)
+in place of the private iraop-stack subchart. See docs/open-agents/research.md.
+*/}}
+{{- $open := .Values.openAgents.research | default dict -}}
+{{- $openEnabled := $open.enabled | default false -}}
+{{- $privateExplicitlyOff := and (hasKey .Values.researchAgent "enabled") (eq (toString .Values.researchAgent.enabled) "false") -}}
+{{- if and .Values.modules.research.enabled $privateExplicitlyOff (not $openEnabled) -}}
+{{- fail "researchAgent.enabled=false with modules.research.enabled=true leaves nothing serving iraop: set openAgents.research.enabled=true or remove researchAgent.enabled" -}}
+{{- end -}}
+{{- if $openEnabled -}}
+{{- if not .Values.modules.research.enabled -}}
+{{- fail "openAgents.research.enabled requires modules.research.enabled=true, which wires the iraop plugin, skill, UI and token" -}}
+{{- end -}}
+{{- if not $privateExplicitlyOff -}}
+{{- fail "openAgents.research.enabled requires researchAgent.enabled=false so the private iraop-stack subchart is not deployed as well" -}}
+{{- end -}}
+{{- if and $open.createSecret .Values.modules.research.secrets.create -}}
+{{- fail "set either openAgents.research.createSecret or modules.research.secrets.create, not both: each creates the iraop token Secret" -}}
+{{- end -}}
+{{- if not (or $open.image.tag $open.image.digest) -}}
+{{- fail "openAgents.research.image needs a tag or a digest" -}}
+{{- end -}}
+{{- if not (has (toString $open.reranker.style) (list "nim" "cohere")) -}}
+{{- fail "openAgents.research.reranker.style must be nim or cohere" -}}
+{{- end -}}
+{{- $iraop := .Values.researchAgent.iraop -}}
+{{- $secretName := $iraop.secretName -}}
+{{- $port := int $iraop.service.port -}}
+{{- $corpusDir := $iraop.config.CORPUS_DIR -}}
+{{- $corpusHostPath := default $iraop.corpus.hostPath $open.corpus.hostPath -}}
+{{- $embedModel := default $iraop.config.NVIDIA_EMBEDDING_MODEL $open.embeddings.model -}}
+{{- $embedDimension := toString (default $iraop.config.EMBEDDING_DIMENSION $open.embeddings.dimension) -}}
+{{- $depth := default (default "deep" $iraop.config.DEFAULT_DEPTH) $open.defaultDepth -}}
+{{- if not (has $depth (list "quick" "deep")) -}}
+{{- fail "openAgents.research.defaultDepth must be quick or deep" -}}
+{{- end -}}
+{{- if not (or $open.corpus.existingClaim $corpusHostPath) -}}
+{{- fail "openAgents.research needs a corpus: set corpus.hostPath, corpus.existingClaim or researchAgent.iraop.corpus.hostPath" -}}
+{{- end -}}
+{{- if $open.createSecret }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $secretName -}}
+{{- $token := "" -}}
+{{- if and $existing (hasKey $existing.data "IRAOP_API_KEY") -}}
+{{- $token = index $existing.data "IRAOP_API_KEY" | b64dec -}}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  labels:
+    app: iraop
+    app.kubernetes.io/component: open-research
+    {{- include "mosaic-stack.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  IRAOP_API_KEY: {{ $token | default (randAlphaNum 48) | quote }}
+---
+{{- end }}
+{{- if and $open.persistence.enabled (not $open.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: iraop-open-data
+  labels:
+    app: iraop
+    app.kubernetes.io/component: open-research
+    {{- include "mosaic-stack.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with $open.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $open.persistence.size | quote }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iraop
+  labels:
+    app: iraop
+    app.kubernetes.io/component: open-research
+    {{- include "mosaic-stack.labels" . | nindent 4 }}
+spec:
+  # One replica: the embedded index is a single SQLite file with one writer.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: iraop
+      app.kubernetes.io/component: open-research
+  template:
+    metadata:
+      labels:
+        app: iraop
+        app.kubernetes.io/component: open-research
+    spec:
+      automountServiceAccountToken: false
+      {{- include "mosaic-stack.imagePullSecrets" . | nindent 6 }}
+      {{- if $open.nodeSelector }}
+      nodeSelector:
+        {{- toYaml $open.nodeSelector | nindent 8 }}
+      {{- else }}
+      {{- include "mosaic-stack.nodeSelector" . | nindent 6 }}
+      {{- end }}
+      {{- include "mosaic-stack.tolerations" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: research
+          image: {{ include "mosaic-stack.image" $open.image | quote }}
+          imagePullPolicy: {{ $open.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: PORT
+              value: "8000"
+            - name: AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: IRAOP_API_KEY
+            - name: PUBLIC_BASE_URL
+              value: {{ printf "http://iraop:%d" $port | quote }}
+            - name: CORPUS_DIR
+              value: {{ $corpusDir | quote }}
+            - name: DATA_DIR
+              value: /data
+            - name: AUDIT_LOG_PATH
+              value: /data/audit.jsonl
+            - name: DEFAULT_DEPTH
+              value: {{ $depth | quote }}
+            - name: RESCAN_INTERVAL_S
+              value: {{ $open.rescanIntervalSeconds | toString | quote }}
+            - name: CHAT_BASE_URL
+              value: {{ default (include "mosaic-stack.llmBaseUrl" .) $open.chat.baseUrl | quote }}
+            - name: CHAT_MODEL
+              value: {{ default (include "mosaic-stack.llmModel" .) $open.chat.model | quote }}
+            - name: CHAT_MAX_TOKENS
+              value: {{ default "2048" $iraop.config.MAX_TOKENS | toString | quote }}
+            - name: CHAT_MAX_CONCURRENCY
+              value: {{ $open.chat.maxConcurrency | toString | quote }}
+            {{- with $open.chat.apiKeySecret }}
+            {{- if .name }}
+            - name: CHAT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name }}
+                  key: {{ required "openAgents.research.chat.apiKeySecret.key is required" .key }}
+            {{- end }}
+            {{- end }}
+            {{- if $open.embeddings.baseUrl }}
+            - name: EMBED_BASE_URL
+              value: {{ $open.embeddings.baseUrl | quote }}
+            - name: EMBED_MODEL
+              value: {{ required "openAgents.research.embeddings.model is required with an embedding endpoint" $embedModel | quote }}
+            - name: EMBED_DIMENSION
+              value: {{ $embedDimension | quote }}
+            - name: EMBED_INPUT_TYPE
+              value: {{ $open.embeddings.inputType | toString | quote }}
+            {{- with $open.embeddings.apiKeySecret }}
+            {{- if .name }}
+            - name: EMBED_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name }}
+                  key: {{ required "openAgents.research.embeddings.apiKeySecret.key is required" .key }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $open.reranker.baseUrl }}
+            - name: RERANK_BASE_URL
+              value: {{ $open.reranker.baseUrl | quote }}
+            - name: RERANK_MODEL
+              value: {{ required "openAgents.research.reranker.model is required with a reranker endpoint" $open.reranker.model | quote }}
+            - name: RERANK_STYLE
+              value: {{ $open.reranker.style | quote }}
+            {{- with $open.reranker.apiKeySecret }}
+            {{- if .name }}
+            - name: RERANK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name }}
+                  key: {{ required "openAgents.research.reranker.apiKeySecret.key is required" .key }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $open.caSecret.name }}
+            - name: SSL_CERT_FILE
+              value: /etc/afoa-ca/ca.crt
+            {{- end }}
+            {{- with $open.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $open.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: corpus
+              mountPath: {{ $corpusDir }}
+              readOnly: true
+            {{- if $open.caSecret.name }}
+            - name: ca
+              mountPath: /etc/afoa-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if $open.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default "iraop-open-data" $open.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: corpus
+          {{- if $open.corpus.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ $open.corpus.existingClaim }}
+            readOnly: true
+          {{- else }}
+          hostPath:
+            path: {{ $corpusHostPath }}
+            type: Directory
+          {{- end }}
+        {{- if $open.caSecret.name }}
+        - name: ca
+          secret:
+            secretName: {{ $open.caSecret.name }}
+            items:
+              - key: {{ $open.caSecret.key | default "ca.crt" }}
+                path: ca.crt
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: iraop
+  labels:
+    app: iraop
+    app.kubernetes.io/component: open-research
+    {{- include "mosaic-stack.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: iraop
+    app.kubernetes.io/component: open-research
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: http
+{{- end }}
