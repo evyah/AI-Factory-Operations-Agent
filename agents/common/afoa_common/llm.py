@@ -75,6 +75,13 @@ class LLMClient:
             await self._client.aclose()
             self._client = None
 
+    async def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST to any path under the base URL with the shared auth, TLS, timeout and retry rules.
+
+        For endpoints beyond chat and embeddings, such as /ranking or /rerank.
+        """
+        return await self._post(path, payload)
+
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         if not self.configured:
             raise LLMError("LLM endpoint is not configured (base URL and model are required)")
@@ -122,11 +129,17 @@ class LLMClient:
             raise LLMError("chat response has no choices[0].message") from exc
         return content.strip()
 
-    async def embed(self, texts: list[str], *, batch_size: int = 32) -> list[list[float]]:
+    async def embed(
+        self, texts: list[str], *, batch_size: int = 32, extra: dict[str, Any] | None = None
+    ) -> list[list[float]]:
+        """Embed texts in batches. `extra` adds request fields some servers need, e.g. NIM's input_type."""
         vectors: list[list[float]] = []
         for start in range(0, len(texts), batch_size):
             batch = texts[start : start + batch_size]
-            data = await self._post("/embeddings", {"model": self.model, "input": batch})
+            payload: dict[str, Any] = {"model": self.model, "input": batch}
+            if extra:
+                payload.update(extra)
+            data = await self._post("/embeddings", payload)
             try:
                 items = sorted(data["data"], key=lambda item: item["index"])
                 vectors.extend(item["embedding"] for item in items)
