@@ -61,6 +61,18 @@ jobs:
           uv run --no-project --with pyyaml python -m unittest discover -s helm/mosaic-stack/tests -p test_bcm_external.py
           uv run --no-project python -m unittest discover -s helm/mosaic-stack/tests -p test_bcm_server.py
 
+      - name: Test open agents
+        run: |
+          set -euo pipefail
+          for project in agents/*/pyproject.toml; do
+            dir="$(dirname "$project")"
+            echo "::group::$dir"
+            uv run --no-project --python 3.12 --with-editable agents/common --with-editable "$dir" \
+              --with pytest==9.2.0 --with pytest-asyncio==1.5.0 --with respx==0.23.1 \
+              python -m pytest -q "$dir/tests"
+            echo "::endgroup::"
+          done
+
       - name: Lint Helm chart
         run: helm lint helm/mosaic-stack
 

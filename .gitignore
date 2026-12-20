@@ -11,3 +11,7 @@ helm/**/values-secrets*.yaml
 helm/**/charts/*.tgz
 /demo_artifacts
 pandas/README.md
+
+# Open agents local environments
+agents/**/.venv/
+.pytest_cache/
