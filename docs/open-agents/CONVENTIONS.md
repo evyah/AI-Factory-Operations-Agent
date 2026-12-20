@@ -77,7 +77,9 @@ acronym there.
 - Pods run with `runAsNonRoot`, `allowPrivilegeEscalation: false`, all capabilities dropped and
   `seccompProfile: RuntimeDefault`.
 - The Service keeps the name and port the plugin already calls, so the plugin needs no change.
-- Add the fail-fast checks to `templates/validation.yaml`.
+- Put each agent's fail-fast checks at the top of its own `templates/open-<name>.yaml`, not in the
+  shared `validation.yaml`, and edit only your own `openAgents.<name>` block in `values.yaml`, so
+  agents built in parallel merge without conflicts. Leave `agents/README.md` to the integrator.
 
 ## Testing
 

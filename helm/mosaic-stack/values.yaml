@@ -589,3 +589,11 @@ externalServices:
     name: bcm-mcp-tools
     externalName: bcm-mcp-tools.mosaic.svc.cluster.local
     port: 3001
+
+# Open source replacements for components shipped only as private registry images.
+# Each is off by default; see docs/open-agents/. Each agent owns only its own block below.
+openAgents:
+  research:
+    enabled: false
+  hardware:
+    enabled: false
