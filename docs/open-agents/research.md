@@ -127,6 +127,19 @@ passed to the open agent.
    This is the only image the open agent adds. It does not need OpenSearch or any other search
    image, and it needs no `vm.max_map_count` change on the nodes.
 
+   The chart still declares the private `iraop-stack` subchart, and `helm dependency build` fetches
+   every declared dependency even when it is disabled. Without access to the private registry,
+   place an empty stand-in with the same name and version in `charts/` instead, as the repository's
+   CI does; it renders nothing because `researchAgent.enabled=false` disables it:
+
+   ```bash
+   chart=helm/mosaic-stack
+   version="$(awk '/name: iraop-stack/{f=1} f&&/version:/{print $2; exit}' "$chart/Chart.yaml")"
+   stub="$(mktemp -d)"
+   printf 'apiVersion: v2\nname: iraop-stack\nversion: %s\n' "$version" >"$stub/Chart.yaml"
+   helm package "$stub" --destination "$chart/charts"
+   ```
+
 3. Optional: point it at a site embedding service, for example an embedding NIM you already
    mirror and run in the cluster:
 
