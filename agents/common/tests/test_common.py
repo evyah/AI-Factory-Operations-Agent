@@ -93,3 +93,16 @@ async def _noop():
 async def test_unconfigured_client_fails_clearly():
     with pytest.raises(LLMError, match="not configured"):
         await LLMClient(base_url="", model="").chat([])
+
+
+@respx.mock
+async def test_embed_extra_and_post_json():
+    route = respx.post("http://llm/v1/embeddings").mock(
+        return_value=httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0]}]})
+    )
+    respx.post("http://llm/v1/ranking").mock(return_value=httpx.Response(200, json={"rankings": []}))
+    client = LLMClient(base_url="http://llm/v1", model="m", max_retries=0)
+    assert await client.embed(["a"], extra={"input_type": "query"}) == [[1.0]]
+    assert json.loads(route.calls[0].request.content)["input_type"] == "query"
+    assert await client.post_json("/ranking", {"q": 1}) == {"rankings": []}
+    await client.aclose()
